@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom';
 import { TrackRow } from '../components/TrackRow';
 import { AnimatedContent } from '../components/reactbits/AnimatedContent';
 import { BlurText } from '../components/reactbits/BlurText';
-import { LOCAL_CATALOG } from '../data/catalog';
 import { usePlayerStore } from '../store/usePlayerStore';
 import type { Track } from '../types/music';
 
@@ -13,17 +12,13 @@ type LibraryTab = 'liked' | 'queue';
 export function LibraryPage() {
   const [tab, setTab] = useState<LibraryTab>('liked');
   const likedIds = usePlayerStore((s) => s.likedIds);
-  const savedExternalTracks = usePlayerStore((s) => s.savedExternalTracks);
+  const savedTracks = usePlayerStore((s) => s.savedTracks);
   const queue = usePlayerStore((s) => s.queue);
   const playTrack = usePlayerStore((s) => s.playTrack);
   const clearQueue = usePlayerStore((s) => s.clearQueue);
 
-  const catalogMap = new Map<string, Track>();
-  for (const t of LOCAL_CATALOG) catalogMap.set(t.id, t);
-  for (const [id, t] of Object.entries(savedExternalTracks)) catalogMap.set(id, t);
-
   const likedTracks = likedIds
-    .map((id) => catalogMap.get(id))
+    .map((id) => savedTracks[id])
     .filter((t): t is Track => Boolean(t));
 
   return (
@@ -94,7 +89,7 @@ export function LibraryPage() {
 
           {likedTracks.length === 0 ? (
             <div className="aura-glass-soft rounded-[24px] p-10 text-center text-sm text-white/60">
-              Tap the heart icon on any song to save it to your Liked Songs.
+              Tap the heart icon on any Jamendo track to save it to your Liked Songs.
             </div>
           ) : (
             <div className="space-y-1.5">

@@ -1,8 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
+  ExternalLink,
   Heart,
   ListMusic,
+  Loader2,
   Pause,
   Play,
   Repeat,
@@ -12,13 +14,12 @@ import {
   SkipForward,
   Sparkles,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useDynamicPalette } from '../hooks/useDynamicPalette';
 import { usePlayerStore } from '../store/usePlayerStore';
 import { buildNowPlayingGradient } from '../utils/colorExtractor';
 import { formatArtists } from '../utils/format';
 import { AudioVisualizer } from './AudioVisualizer';
-import { ExternalEmbedPlayer } from './ExternalEmbedPlayer';
 import { ProgressBar } from './ProgressBar';
 import { SourceBadge } from './SourceBadge';
 import { VolumeControl } from './VolumeControl';
@@ -28,6 +29,7 @@ export function NowPlayingView() {
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const isBuffering = usePlayerStore((s) => s.isBuffering);
   const currentTimeSec = usePlayerStore((s) => s.currentTimeSec);
   const durationSec = usePlayerStore((s) => s.durationSec);
   const volume = usePlayerStore((s) => s.volume);
@@ -36,10 +38,8 @@ export function NowPlayingView() {
   const repeat = usePlayerStore((s) => s.repeat);
   const likedIds = usePlayerStore((s) => s.likedIds);
   const crossfadeEnabled = usePlayerStore((s) => s.crossfadeEnabled);
-  const highContrastLyrics = usePlayerStore((s) => s.highContrastLyrics);
 
   const togglePlay = usePlayerStore((s) => s.togglePlay);
-  const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
   const nextTrack = usePlayerStore((s) => s.nextTrack);
   const prevTrack = usePlayerStore((s) => s.prevTrack);
   const seekTo = usePlayerStore((s) => s.seekTo);
@@ -57,7 +57,7 @@ export function NowPlayingView() {
       <div className="flex min-h-[75vh] flex-col items-center justify-center p-8 text-center">
         <p className="font-display text-2xl text-white">Nothing playing yet</p>
         <p className="mt-2 text-sm text-white/60">
-          Choose a mood or track from Home to enter the immersive Now Playing stage.
+          Choose a mood, work mode, or Jamendo track from Home to enter the Now Playing stage.
         </p>
         <button
           type="button"
@@ -72,6 +72,10 @@ export function NowPlayingView() {
 
   const isLiked = likedIds.includes(currentTrack.id);
   const dynamicBg = buildNowPlayingGradient(palette);
+  const displayTags =
+    currentTrack.tags && currentTrack.tags.length > 0
+      ? currentTrack.tags.slice(0, 3)
+      : currentTrack.moodTags.slice(0, 3);
 
   return (
     <div
@@ -103,7 +107,7 @@ export function NowPlayingView() {
           Back
         </button>
 
-        <div className="flex items-center gap-2 text-xs font-medium tracking-wider uppercase opacity-80">
+        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider opacity-80">
           <Sparkles className="h-3.5 w-3.5" style={{ color: palette.accent }} />
           Now Playing
         </div>
@@ -120,7 +124,7 @@ export function NowPlayingView() {
       </div>
 
       {/* Main Immersive Stage */}
-      <div className="relative z-10 mx-auto mt-8 grid max-w-5xl grid-cols-1 items-center gap-10 lg:grid-cols-12">
+      <div className="relative z-10 mx-auto mt-10 grid max-w-5xl grid-cols-1 items-center gap-10 lg:grid-cols-12">
         {/* Artwork Card */}
         <div className="flex justify-center lg:col-span-6">
           <AnimatePresence mode="wait">
@@ -130,7 +134,7 @@ export function NowPlayingView() {
               animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
               exit={{ opacity: 0, scale: 0.96, filter: 'blur(8px)' }}
               transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-              className="relative aspect-square w-full max-w-[380px] overflow-hidden rounded-[28px] border border-white/15 shadow-[0_32px_90px_-15px_rgba(0,0,0,0.85)]"
+              className="relative aspect-square w-full max-w-[390px] overflow-hidden rounded-[28px] border border-white/15 shadow-[0_32px_90px_-15px_rgba(0,0,0,0.85)]"
             >
               <img
                 src={currentTrack.artworkUrl}
@@ -142,13 +146,13 @@ export function NowPlayingView() {
           </AnimatePresence>
         </div>
 
-        {/* Metadata, Controls & Lyrics */}
+        {/* Metadata & Controls */}
         <div className="flex flex-col lg:col-span-6">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0 flex-1">
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <SourceBadge source={currentTrack.source} />
-                {currentTrack.moodTags.slice(0, 3).map((m) => (
+                <SourceBadge source="jamendo" />
+                {displayTags.map((m) => (
                   <span
                     key={m}
                     className="rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] capitalize text-white/80"
@@ -162,7 +166,21 @@ export function NowPlayingView() {
               </h1>
               <p className="mt-1.5 text-base font-medium" style={{ color: palette.textMuted }}>
                 {formatArtists(currentTrack.artists)}
-                {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                {currentTrack.album && (
+                  <>
+                    {' · '}
+                    {currentTrack.albumId ? (
+                      <Link
+                        to={`/album/${currentTrack.albumId}`}
+                        className="underline decoration-white/25 underline-offset-4 hover:text-white"
+                      >
+                        {currentTrack.album}
+                      </Link>
+                    ) : (
+                      currentTrack.album
+                    )}
+                  </>
+                )}
               </p>
             </div>
 
@@ -179,7 +197,7 @@ export function NowPlayingView() {
           </div>
 
           {/* Progress Bar */}
-          <div className="mt-7">
+          <div className="mt-8">
             <ProgressBar
               currentTimeSec={currentTimeSec}
               durationSec={durationSec}
@@ -218,7 +236,9 @@ export function NowPlayingView() {
                 aria-label={isPlaying ? 'Pause' : 'Play'}
                 className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-[#08030F] shadow-[0_12px_36px_rgba(0,0,0,0.45)] transition hover:scale-105"
               >
-                {isPlaying ? (
+                {isBuffering && isPlaying ? (
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                ) : isPlaying ? (
                   <Pause className="h-6 w-6 fill-current" />
                 ) : (
                   <Play className="ml-0.5 h-6 w-6 fill-current" />
@@ -251,7 +271,7 @@ export function NowPlayingView() {
             </button>
           </div>
 
-          {/* Volume + Visualizer Row */}
+          {/* Volume + Visualizer + Jamendo attribution */}
           <div className="mt-6 flex items-center justify-between rounded-2xl border border-white/10 bg-black/20 px-4 py-2.5 backdrop-blur-md">
             <VolumeControl
               volume={volume}
@@ -260,15 +280,11 @@ export function NowPlayingView() {
               onToggleMute={toggleMute}
             />
             <div className="flex items-center gap-3">
-              <span className="text-[11px] uppercase tracking-wider text-white/55">
-                {currentTrack.source === 'local'
-                  ? 'Ambient Synth'
-                  : currentTrack.source === 'spotify'
-                    ? 'Spotify Official'
-                    : 'YouTube Player'}
+              <span className="text-[11px] uppercase tracking-wider text-white/60">
+                {isBuffering && isPlaying ? 'Buffering…' : 'Open Stream'}
               </span>
               <AudioVisualizer
-                isPlaying={isPlaying}
+                isPlaying={isPlaying && !isBuffering}
                 accentColor={palette.accent}
                 bars={7}
                 className="h-5"
@@ -276,35 +292,28 @@ export function NowPlayingView() {
             </div>
           </div>
 
-          {/* Official Embeds for Spotify / YouTube */}
-          {(currentTrack.source === 'spotify' || currentTrack.source === 'youtube') && (
-            <ExternalEmbedPlayer
-              track={currentTrack}
-              isPlaying={isPlaying}
-              volume={volume}
-              isMuted={isMuted}
-              onSyncPlayState={setIsPlaying}
-              onEnded={nextTrack}
-            />
-          )}
-
-          {/* Optional Lyrics / Mood Note */}
-          {currentTrack.lyrics && currentTrack.lyrics.length > 0 && (
-            <div
-              className={`mt-6 rounded-[22px] border border-white/10 p-5 backdrop-blur-md ${
-                highContrastLyrics ? 'bg-black/55 text-white' : 'bg-white/[0.05]'
-              }`}
+          {/* Jamendo Attribution Footer */}
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-white/65">
+            <a
+              href="https://www.jamendo.com"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-white"
             >
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest opacity-60">
-                Lyrics Preview
-              </p>
-              <div className="space-y-1.5 text-sm leading-relaxed opacity-90">
-                {currentTrack.lyrics.map((line, idx) => (
-                  <p key={idx}>{line}</p>
-                ))}
-              </div>
-            </div>
-          )}
+              Powered by Jamendo Open Music
+            </a>
+            {currentTrack.jamendoUrl && (
+              <a
+                href={currentTrack.jamendoUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-1 text-[11px] font-medium text-white/85 transition hover:bg-white/15"
+              >
+                Track on Jamendo
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
         </div>
       </div>
     </div>

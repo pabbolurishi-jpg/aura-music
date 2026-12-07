@@ -74,8 +74,8 @@ export function AppLayout() {
                     className={({ isActive }) =>
                       `flex items-center gap-3.5 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-all ${
                         isActive
-                          ? 'bg-gradient-to-r from-purple-500/25 to-fuchsia-500/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] border border-purple-400/25'
-                          : 'text-white/60 hover:bg-white/[0.05] hover:text-white border border-transparent'
+                          ? 'border border-purple-400/25 bg-gradient-to-r from-purple-500/25 to-fuchsia-500/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                          : 'border border-transparent text-white/60 hover:bg-white/[0.05] hover:text-white'
                       }`
                     }
                   >
@@ -135,19 +135,29 @@ export function AppLayout() {
             </div>
           </div>
 
-          <NavLink
-            to="/settings"
-            className={({ isActive }) =>
-              `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-xs font-medium transition ${
-                isActive
-                  ? 'bg-white/10 text-white'
-                  : 'text-white/50 hover:bg-white/[0.05] hover:text-white'
-              }`
-            }
-          >
-            <Settings className="h-4 w-4" />
-            <span>Settings</span>
-          </NavLink>
+          <div className="space-y-2">
+            <NavLink
+              to="/settings"
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-xs font-medium transition ${
+                  isActive
+                    ? 'bg-white/10 text-white'
+                    : 'text-white/50 hover:bg-white/[0.05] hover:text-white'
+                }`
+              }
+            >
+              <Settings className="h-4 w-4" />
+              <span>Settings</span>
+            </NavLink>
+            <a
+              href="https://www.jamendo.com"
+              target="_blank"
+              rel="noreferrer"
+              className="block px-3.5 text-[10px] font-medium tracking-wide text-white/35 transition hover:text-purple-300"
+            >
+              Powered by Jamendo
+            </a>
+          </div>
         </aside>
       )}
 

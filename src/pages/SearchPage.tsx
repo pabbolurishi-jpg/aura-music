@@ -1,6 +1,7 @@
-import { AlertTriangle, Clock, ExternalLink, Search as SearchIcon, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Clock, Disc, Search as SearchIcon, Sparkles, User, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { JamendoSetupBanner } from '../components/JamendoSetupBanner';
 import { TrackRowSkeleton } from '../components/Skeletons';
 import { SourceBadge } from '../components/SourceBadge';
 import { TrackRow } from '../components/TrackRow';
@@ -9,14 +10,18 @@ import { BlurText } from '../components/reactbits/BlurText';
 import { MOOD_LIST, WORK_LIST } from '../data/collections';
 import { useDebounce } from '../hooks/useDebounce';
 import { usePlayerStore } from '../store/usePlayerStore';
-import type { ApiStatus, DiscoveryEntity, SourceFilter, Track } from '../types/music';
-import { searchMusicCatalog } from '../utils/searchEngine';
+import type { DiscoveryEntity, SourceFilter, Track } from '../types/music';
+import { isJamendoConfigured, searchJamendo } from '../utils/jamendoApi';
 
 const SOURCE_FILTERS: { id: SourceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'spotify', label: 'Spotify' },
-  { id: 'youtube', label: 'YouTube' },
+  { id: 'tracks', label: 'Tracks' },
+  { id: 'albums', label: 'Albums' },
+  { id: 'artists', label: 'Artists' },
+  { id: 'playlists', label: 'Playlists' },
 ];
+
+const QUICK_TAGS = ['ambient', 'chillout', 'lofi', 'electronic', 'instrumental', 'jazz', 'rock', 'piano'];
 
 export function SearchPage() {
   const navigate = useNavigate();
@@ -29,34 +34,38 @@ export function SearchPage() {
   const clearRecentSearches = usePlayerStore((s) => s.clearRecentSearches);
 
   const [query, setQuery] = useState('');
-  const debouncedQuery = useDebounce(query, 280);
+  const debouncedQuery = useDebounce(query, 300);
   const [results, setResults] = useState<Track[]>([]);
   const [entities, setEntities] = useState<DiscoveryEntity[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [statusError, setStatusError] = useState<string | undefined>();
-  const [apiStatus, setApiStatus] = useState<ApiStatus>({
-    spotifyConfigured: false,
-    youtubeConfigured: false,
-    mode: 'demo',
-  });
+
+  const jamendoReady = isJamendoConfigured();
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
   useEffect(() => {
+    if (!jamendoReady) {
+      setResults([]);
+      setEntities([]);
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setLoading(true);
     setOffset(0);
 
-    searchMusicCatalog(debouncedQuery, sourceFilter, 0).then((res) => {
+    searchJamendo(debouncedQuery, sourceFilter, 0, 16).then((res) => {
       if (!cancelled) {
         setResults(res.tracks);
         setEntities(res.entities);
         setHasMore(res.hasMore);
-        setApiStatus(res.apiStatus);
         setStatusError(res.error);
         setLoading(false);
         if (debouncedQuery.trim().length >= 2) {
@@ -68,11 +77,13 @@ export function SearchPage() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, sourceFilter, addRecentSearch]);
+  }, [debouncedQuery, sourceFilter, addRecentSearch, jamendoReady]);
 
   const handleLoadMore = async () => {
-    const nextOffset = offset + 12;
-    const res = await searchMusicCatalog(debouncedQuery, sourceFilter, nextOffset);
+    if (loadingMore) return;
+    setLoadingMore(true);
+    const nextOffset = offset + 16;
+    const res = await searchJamendo(debouncedQuery, sourceFilter, nextOffset, 16);
     setResults((prev) => {
       const seen = new Set(prev.map((t) => t.id));
       const appended = res.tracks.filter((t) => !seen.has(t.id));
@@ -80,25 +91,100 @@ export function SearchPage() {
     });
     setHasMore(res.hasMore);
     setOffset(nextOffset);
+    setLoadingMore(false);
   };
 
-  const hasLiveApis = apiStatus.spotifyConfigured || apiStatus.youtubeConfigured;
+  const renderEntityCard = (entity: DiscoveryEntity) => {
+    const cardInner = (
+      <div className="aura-glass-soft group flex w-[195px] shrink-0 flex-col justify-between rounded-[20px] p-3 transition hover:-translate-y-0.5 hover:border-purple-400/30">
+        <div className="relative mb-2.5 aspect-square w-full overflow-hidden rounded-[14px] bg-[#0A0612]">
+          <img
+            src={entity.artworkUrl}
+            alt={entity.title}
+            loading="lazy"
+            className={`h-full w-full object-cover transition duration-300 group-hover:scale-105 ${
+              entity.kind === 'artist' ? 'rounded-full p-1' : ''
+            }`}
+          />
+          <div className="absolute left-2 top-2">
+            <SourceBadge compact />
+          </div>
+          <span className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white/85 backdrop-blur-md">
+            {entity.kind === 'artist' ? (
+              <User className="h-3.5 w-3.5" />
+            ) : (
+              <Disc className="h-3.5 w-3.5" />
+            )}
+          </span>
+        </div>
+        <div>
+          <p className="truncate text-sm font-semibold text-white">{entity.title}</p>
+          <p className="mt-0.5 truncate text-xs text-white/55">
+            {entity.subtitle}
+            {entity.metaLabel ? ` · ${entity.metaLabel}` : ''}
+          </p>
+        </div>
+      </div>
+    );
+
+    if (entity.kind === 'album') {
+      return (
+        <Link key={entity.id} to={`/album/${entity.entityId}`}>
+          {cardInner}
+        </Link>
+      );
+    }
+
+    if (entity.kind === 'playlist') {
+      return (
+        <Link key={entity.id} to={`/playlist/${entity.entityId}`}>
+          {cardInner}
+        </Link>
+      );
+    }
+
+    return (
+      <button
+        key={entity.id}
+        type="button"
+        onClick={() => {
+          setSourceFilter('tracks');
+          setQuery(entity.title);
+        }}
+        className="text-left"
+      >
+        {cardInner}
+      </button>
+    );
+  };
 
   return (
     <div className="space-y-8">
       <AnimatedContent distance={16}>
-        <div>
-          <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.22em] text-purple-300/75">
-            Unified Discovery
-          </p>
-          <BlurText
-            text="Search across sounds"
-            className="font-display text-3xl font-bold text-white sm:text-4xl"
-          />
+        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+          <div>
+            <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.22em] text-purple-300/75">
+              Open Catalog Search
+            </p>
+            <BlurText
+              text="Search Jamendo"
+              className="font-display text-3xl font-bold text-white sm:text-4xl"
+            />
+          </div>
+          <a
+            href="https://www.jamendo.com"
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs font-medium text-white/45 transition hover:text-purple-300"
+          >
+            Powered by Jamendo
+          </a>
         </div>
       </AnimatedContent>
 
-      {/* Search Input + Source Filter Pills */}
+      {!jamendoReady && <JamendoSetupBanner />}
+
+      {/* Search Input + Filter Pills */}
       <AnimatedContent delay={0.06}>
         <div className="space-y-4">
           <div className="aura-glass flex items-center gap-3 rounded-[22px] px-4 py-3.5 focus-within:border-purple-400/50">
@@ -108,8 +194,8 @@ export function SearchPage() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search tracks, albums, artists, playlists, moods, or work modes..."
-              aria-label="Search music"
+              placeholder="Search tracks, albums, artists, playlists, genres, or tags..."
+              aria-label="Search Jamendo music"
               className="w-full bg-transparent text-sm text-white placeholder-white/40 focus:outline-none sm:text-base"
             />
             {query && (
@@ -125,7 +211,7 @@ export function SearchPage() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter by source">
+            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter results">
               {SOURCE_FILTERS.map((f) => (
                 <button
                   key={f.id}
@@ -145,14 +231,7 @@ export function SearchPage() {
             </div>
 
             <span className="text-[11px] text-white/45">
-              {hasLiveApis
-                ? `Connected: ${[
-                    apiStatus.spotifyConfigured ? 'Spotify' : null,
-                    apiStatus.youtubeConfigured ? 'YouTube' : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' + ')}`
-                : 'Demo mode (add SPOTIFY / YOUTUBE keys in .env for live search)'}
+              {jamendoReady ? 'Jamendo API v3.0 · Free Open Streams' : 'Client ID missing'}
             </span>
           </div>
 
@@ -165,7 +244,7 @@ export function SearchPage() {
         </div>
       </AnimatedContent>
 
-      {/* Recent Searches & Suggested Mood/Work Chips when query is empty */}
+      {/* Recent Searches & Genre/Mood Chips */}
       {!query.trim() && (
         <AnimatedContent delay={0.1} className="space-y-6">
           {recentSearches.length > 0 && (
@@ -201,9 +280,19 @@ export function SearchPage() {
           <section>
             <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-white/55">
               <Sparkles className="h-3.5 w-3.5 text-purple-300" />
-              Browse moods &amp; work modes
+              Genres, tags, moods &amp; work modes
             </h2>
             <div className="flex flex-wrap gap-2">
+              {QUICK_TAGS.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => setQuery(tag)}
+                  className="rounded-full border border-fuchsia-400/20 bg-fuchsia-500/10 px-3.5 py-1.5 text-xs font-medium capitalize text-fuchsia-200 transition hover:bg-fuchsia-500/25"
+                >
+                  #{tag}
+                </button>
+              ))}
               {MOOD_LIST.map((m) => (
                 <button
                   key={m.id}
@@ -229,94 +318,58 @@ export function SearchPage() {
         </AnimatedContent>
       )}
 
-      {/* Albums, Artists, Playlists & Channels from Spotify / YouTube */}
+      {/* Albums, Artists & Playlists */}
       {!loading && entities.length > 0 && (
-        <section aria-label="Albums, artists, playlists and channels" className="space-y-3">
+        <section aria-label="Albums, artists and playlists" className="space-y-3">
           <h2 className="text-xs font-semibold uppercase tracking-widest text-white/55">
-            Albums, Artists, Playlists &amp; Channels
+            Albums, Artists &amp; Playlists
           </h2>
           <div className="no-scrollbar -mx-1 flex gap-3.5 overflow-x-auto px-1 pb-2">
-            {entities.map((entity) => (
-              <a
-                key={entity.id}
-                href={entity.externalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="aura-glass-soft group flex w-[210px] shrink-0 flex-col justify-between rounded-[20px] p-3 transition hover:-translate-y-0.5 hover:border-purple-400/30"
-              >
-                <div className="relative mb-2.5 aspect-square w-full overflow-hidden rounded-[14px] bg-[#0A0612]">
-                  {entity.artworkUrl ? (
-                    <img
-                      src={entity.artworkUrl}
-                      alt={entity.title}
-                      loading="lazy"
-                      className={`h-full w-full object-cover transition duration-300 group-hover:scale-105 ${
-                        entity.kind === 'artist' || entity.kind === 'channel' ? 'rounded-full p-1' : ''
-                      }`}
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-purple-950/40 text-xs text-white/40">
-                      {entity.kind}
-                    </div>
-                  )}
-                  <div className="absolute left-2 top-2">
-                    <SourceBadge source={entity.source} compact />
-                  </div>
-                  <span className="absolute bottom-2 right-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white/80 opacity-0 backdrop-blur-md transition group-hover:opacity-100">
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <div>
-                  <p className="truncate text-sm font-semibold text-white">{entity.title}</p>
-                  <p className="mt-0.5 truncate text-xs text-white/55">
-                    {entity.subtitle}
-                    {entity.metaLabel ? ` · ${entity.metaLabel}` : ''}
-                  </p>
-                </div>
-              </a>
-            ))}
+            {entities.map(renderEntityCard)}
           </div>
         </section>
       )}
 
       {/* Track Results */}
-      <section aria-label="Search results" className="space-y-3">
-        {loading ? (
-          <TrackRowSkeleton count={6} />
-        ) : results.length === 0 ? (
-          <div className="aura-glass-soft rounded-[24px] p-10 text-center">
-            <p className="font-display text-lg font-semibold text-white">
-              {sourceFilter !== 'all' && !hasLiveApis
-                ? `Connect ${sourceFilter === 'spotify' ? 'Spotify' : 'YouTube'} API keys in .env`
-                : 'No matching tracks found'}
-            </p>
-            <p className="mt-1.5 text-sm text-white/55">
-              {sourceFilter !== 'all' && !hasLiveApis
-                ? 'Switch the source filter back to All to browse the offline catalog, or add API credentials in .env.'
-                : 'Try searching by track title, artist, mood, or work mode.'}
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="space-y-1.5">
-              {results.map((track, idx) => (
-                <TrackRow key={track.id} track={track} index={idx} queueContext={results} />
-              ))}
-            </div>
-            {hasMore && (
-              <div className="pt-4 text-center">
-                <button
-                  type="button"
-                  onClick={handleLoadMore}
-                  className="rounded-full border border-white/15 bg-white/[0.05] px-6 py-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/10"
-                >
-                  Load more results
-                </button>
+      {(sourceFilter === 'all' || sourceFilter === 'tracks') && (
+        <section aria-label="Track results" className="space-y-3">
+          {loading ? (
+            <TrackRowSkeleton count={6} />
+          ) : results.length === 0 ? (
+            jamendoReady &&
+            entities.length === 0 && (
+              <div className="aura-glass-soft rounded-[24px] p-10 text-center">
+                <p className="font-display text-lg font-semibold text-white">
+                  No matching tracks found
+                </p>
+                <p className="mt-1.5 text-sm text-white/55">
+                  Try another search term, genre tag (like “ambient” or “electronic”), or browse Moods and Work Modes.
+                </p>
               </div>
-            )}
-          </>
-        )}
-      </section>
+            )
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                {results.map((track, idx) => (
+                  <TrackRow key={track.id} track={track} index={idx} queueContext={results} />
+                ))}
+              </div>
+              {hasMore && (
+                <div className="pt-4 text-center">
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={handleLoadMore}
+                    className="rounded-full border border-white/15 bg-white/[0.05] px-6 py-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/10 disabled:opacity-50"
+                  >
+                    {loadingMore ? 'Loading more…' : 'Load more tracks'}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }

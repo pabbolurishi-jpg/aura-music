@@ -104,29 +104,110 @@ function colorSaturation({ r, g, b }: RGB): number {
   return l > 0.5 ? d / (2 - max - min) : d / (max + min);
 }
 
-const PROXY_ARTWORK_HOSTS = new Set([
-  'i.scdn.co',
-  'mosaic.scdn.co',
-  'image-cdn-ak.spotifycdn.com',
-  'image-cdn-fa.spotifycdn.com',
-  'i.ytimg.com',
-  'yt3.ggpht.com',
-  'lh3.googleusercontent.com',
-]);
+function isJamendoHost(hostname: string): boolean {
+  return hostname === 'jamendo.com' || hostname.endsWith('.jamendo.com');
+}
 
-function resolveCorsSafeArtworkUrl(imageUrl: string): string {
-  if (imageUrl.startsWith('data:') || imageUrl.startsWith('/')) {
-    return imageUrl;
-  }
-  try {
-    const parsed = new URL(imageUrl);
-    if (PROXY_ARTWORK_HOSTS.has(parsed.hostname)) {
-      return `/api/artwork-proxy?url=${encodeURIComponent(imageUrl)}`;
+function loadImageForCanvas(
+  src: string,
+  useCrossOrigin: boolean
+): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (useCrossOrigin && !src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
     }
+    const timeout = window.setTimeout(() => resolve(null), 2600);
+    img.onload = () => {
+      window.clearTimeout(timeout);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timeout);
+      resolve(null);
+    };
+    img.src = src;
+  });
+}
+
+function quantizeImageToPalette(img: HTMLImageElement, fallback: ColorPalette): ColorPalette {
+  try {
+    const size = 40;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return fallback;
+
+    ctx.drawImage(img, 0, 0, size, size);
+    const { data } = ctx.getImageData(0, 0, size, size);
+
+    const buckets = new Map<string, { sumR: number; sumG: number; sumB: number; count: number }>();
+
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      if (a < 128) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const brightness = (r + g + b) / 3;
+      if (brightness < 18 || brightness > 242) continue;
+
+      const qR = Math.floor(r / 28);
+      const qG = Math.floor(g / 28);
+      const qB = Math.floor(b / 28);
+      const key = `${qR}-${qG}-${qB}`;
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.sumR += r;
+        existing.sumG += g;
+        existing.sumB += b;
+        existing.count += 1;
+      } else {
+        buckets.set(key, { sumR: r, sumG: g, sumB: b, count: 1 });
+      }
+    }
+
+    if (buckets.size === 0) return fallback;
+
+    const clusters = Array.from(buckets.values())
+      .map((b) => {
+        const avg: RGB = {
+          r: b.sumR / b.count,
+          g: b.sumG / b.count,
+          b: b.sumB / b.count,
+        };
+        const sat = colorSaturation(avg);
+        return {
+          rgb: avg,
+          score: b.count * (0.6 + sat * 1.8),
+        };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const primaryRgb = clusters[0].rgb;
+    const secondaryRgb = clusters[1]?.rgb ?? primaryRgb;
+    const accentRgb = clusters[2]?.rgb ?? secondaryRgb;
+
+    const darkSurface = darkenForBackground(primaryRgb, 0.032);
+    const darkDominant = darkenForBackground(primaryRgb, 0.095);
+    const midSecondary = darkenForBackground(secondaryRgb, 0.14);
+    const brightAccent = brightenAccent(accentRgb, 0.28);
+
+    const surfaceHex = rgbToHex(darkSurface);
+    const { textPrimary, textMuted } = getAccessibleTextColors(surfaceHex);
+
+    return {
+      dominant: rgbToHex(darkDominant),
+      secondary: rgbToHex(midSecondary),
+      accent: rgbToHex(brightAccent),
+      surface: surfaceHex,
+      textPrimary,
+      textMuted,
+    };
   } catch {
-    return imageUrl;
+    return fallback;
   }
-  return imageUrl;
 }
 
 /**
@@ -141,111 +222,30 @@ export async function extractPaletteFromImage(
     return fallback;
   }
 
-  const targetUrl = resolveCorsSafeArtworkUrl(imageUrl);
+  // 1. Try direct CORS-enabled load first (works on static Vercel if CDN allows CORS)
+  const directImg = await loadImageForCanvas(imageUrl, true);
+  if (directImg) {
+    const palette = quantizeImageToPalette(directImg, fallback);
+    if (palette !== fallback) return palette;
+  }
 
-  return new Promise((resolve) => {
-    const img = new Image();
-    if (!targetUrl.startsWith('data:')) {
-      img.crossOrigin = 'anonymous';
-    }
-
-    const timeout = window.setTimeout(() => resolve(fallback), 3000);
-
-    img.onload = () => {
-      window.clearTimeout(timeout);
-      try {
-        const size = 40;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          resolve(fallback);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-
-        const buckets = new Map<string, { sumR: number; sumG: number; sumB: number; count: number }>();
-
-        for (let i = 0; i < data.length; i += 4) {
-          const a = data[i + 3];
-          if (a < 128) continue;
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          // Skip extreme near-black and near-white pixels
-          const brightness = (r + g + b) / 3;
-          if (brightness < 18 || brightness > 242) continue;
-
-          const qR = Math.floor(r / 28);
-          const qG = Math.floor(g / 28);
-          const qB = Math.floor(b / 28);
-          const key = `${qR}-${qG}-${qB}`;
-          const existing = buckets.get(key);
-          if (existing) {
-            existing.sumR += r;
-            existing.sumG += g;
-            existing.sumB += b;
-            existing.count += 1;
-          } else {
-            buckets.set(key, { sumR: r, sumG: g, sumB: b, count: 1 });
-          }
-        }
-
-        if (buckets.size === 0) {
-          resolve(fallback);
-          return;
-        }
-
-        const clusters = Array.from(buckets.values())
-          .map((b) => {
-            const avg: RGB = {
-              r: b.sumR / b.count,
-              g: b.sumG / b.count,
-              b: b.sumB / b.count,
-            };
-            const sat = colorSaturation(avg);
-            return {
-              rgb: avg,
-              score: b.count * (0.6 + sat * 1.8),
-            };
-          })
-          .sort((a, b) => b.score - a.score);
-
-        const primaryRgb = clusters[0].rgb;
-        const secondaryRgb = clusters[1]?.rgb ?? primaryRgb;
-        const accentRgb = clusters[2]?.rgb ?? secondaryRgb;
-
-        const darkSurface = darkenForBackground(primaryRgb, 0.032);
-        const darkDominant = darkenForBackground(primaryRgb, 0.095);
-        const midSecondary = darkenForBackground(secondaryRgb, 0.14);
-        const brightAccent = brightenAccent(accentRgb, 0.28);
-
-        const surfaceHex = rgbToHex(darkSurface);
-        const { textPrimary, textMuted } = getAccessibleTextColors(surfaceHex);
-
-        resolve({
-          dominant: rgbToHex(darkDominant),
-          secondary: rgbToHex(midSecondary),
-          accent: rgbToHex(brightAccent),
-          surface: surfaceHex,
-          textPrimary,
-          textMuted,
-        });
-      } catch {
-        // SecurityError when external CDN omits CORS headers
-        resolve(fallback);
+  // 2. If Jamendo CDN blocks CORS in dev, try local dev artwork proxy
+  try {
+    const parsed = new URL(imageUrl);
+    if (isJamendoHost(parsed.hostname)) {
+      const proxiedImg = await loadImageForCanvas(
+        `/api/artwork-proxy?url=${encodeURIComponent(imageUrl)}`,
+        false
+      );
+      if (proxiedImg) {
+        return quantizeImageToPalette(proxiedImg, fallback);
       }
-    };
+    }
+  } catch {
+    // Non-URL string
+  }
 
-    img.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(fallback);
-    };
-
-    img.src = targetUrl;
-  });
+  return fallback;
 }
 
 export function buildNowPlayingGradient(palette: ColorPalette): string {

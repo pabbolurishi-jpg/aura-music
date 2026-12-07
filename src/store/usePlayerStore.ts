@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
-import { LOCAL_CATALOG } from '../data/catalog';
 import type { PlayerState, RepeatMode, SourceFilter, ToastMessage, Track } from '../types/music';
 
 const memoryFallback = new Map<string, string>();
@@ -43,6 +42,7 @@ interface PlayerActions {
   playTrack: (track: Track, newQueue?: Track[]) => void;
   togglePlay: () => void;
   setIsPlaying: (playing: boolean) => void;
+  setIsBuffering: (buffering: boolean) => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seekTo: (seconds: number) => void;
@@ -60,28 +60,26 @@ interface PlayerActions {
   addRecentSearch: (query: string) => void;
   clearRecentSearches: () => void;
   setCrossfadeEnabled: (enabled: boolean) => void;
-  setHighContrastLyrics: (enabled: boolean) => void;
   pushToast: (message: string, type?: ToastMessage['type']) => void;
   dismissToast: (id: string) => void;
-  savedExternalTracks: Record<string, Track>;
+  seekVersion: number;
 }
 
 export type PlayerStore = PlayerState & PlayerActions;
 
-const initialHistory = LOCAL_CATALOG.slice(0, 6);
-
 export const usePlayerStore = create<PlayerStore>()(
   persist(
     (set, get) => ({
-      currentTrack: LOCAL_CATALOG[0],
-      queue: LOCAL_CATALOG.slice(1, 9),
-      history: initialHistory,
-      likedIds: ['aura-01', 'aura-07', 'aura-19', 'aura-25'],
-      recentSearches: ['Midnight Synth', 'Coding Flow', 'Velvet Horizon', 'Calm Piano'],
-      savedExternalTracks: {},
+      currentTrack: null,
+      queue: [],
+      history: [],
+      likedIds: [],
+      recentSearches: ['ambient', 'chillout', 'electronic', 'lofi'],
+      savedTracks: {},
       isPlaying: false,
+      isBuffering: false,
       currentTimeSec: 0,
-      durationSec: Math.round(LOCAL_CATALOG[0].durationMs / 1000),
+      durationSec: 0,
       volume: 0.78,
       isMuted: false,
       shuffle: false,
@@ -89,8 +87,8 @@ export const usePlayerStore = create<PlayerStore>()(
       isQueueOpen: false,
       sourceFilter: 'all',
       crossfadeEnabled: true,
-      highContrastLyrics: false,
       toasts: [],
+      seekVersion: 0,
 
       playTrack: (track, newQueue) => {
         const state = get();
@@ -99,10 +97,15 @@ export const usePlayerStore = create<PlayerStore>()(
           ...state.history.filter((t) => t.id !== track.id),
         ].slice(0, 24);
 
-        const nextSaved =
-          track.source !== 'local'
-            ? { ...state.savedExternalTracks, [track.id]: track }
-            : state.savedExternalTracks;
+        const nextSaved: Record<string, Track> = {
+          ...state.savedTracks,
+          [track.id]: track,
+        };
+        if (newQueue) {
+          for (const qt of newQueue.slice(0, 30)) {
+            nextSaved[qt.id] = qt;
+          }
+        }
 
         let nextQueue = state.queue;
         if (newQueue && newQueue.length > 0) {
@@ -119,17 +122,21 @@ export const usePlayerStore = create<PlayerStore>()(
           currentTrack: track,
           queue: nextQueue,
           history: nextHistory,
-          savedExternalTracks: nextSaved,
+          savedTracks: nextSaved,
           isPlaying: true,
+          isBuffering: true,
           currentTimeSec: 0,
           durationSec: Math.max(1, Math.round((track.durationMs || 180000) / 1000)),
         });
       },
 
       togglePlay: () => {
-        const { currentTrack, isPlaying } = get();
+        const { currentTrack, queue, history, isPlaying } = get();
         if (!currentTrack) {
-          get().playTrack(LOCAL_CATALOG[0], LOCAL_CATALOG);
+          const fallback = queue[0] || history[0];
+          if (fallback) {
+            get().playTrack(fallback, queue.length > 0 ? queue : history);
+          }
           return;
         }
         set({ isPlaying: !isPlaying });
@@ -137,12 +144,18 @@ export const usePlayerStore = create<PlayerStore>()(
 
       setIsPlaying: (playing) => set({ isPlaying: playing }),
 
+      setIsBuffering: (buffering) => set({ isBuffering: buffering }),
+
       nextTrack: () => {
         const { currentTrack, queue, shuffle, repeat, history } = get();
         if (!currentTrack) return;
 
         if (repeat === 'one') {
-          set({ currentTimeSec: 0, isPlaying: true });
+          set((s) => ({
+            currentTimeSec: 0,
+            isPlaying: true,
+            seekVersion: s.seekVersion + 1,
+          }));
           return;
         }
 
@@ -164,12 +177,17 @@ export const usePlayerStore = create<PlayerStore>()(
             currentTimeSec: 0,
             durationSec: Math.max(1, Math.round((next.durationMs || 180000) / 1000)),
             isPlaying: true,
+            isBuffering: true,
           });
           return;
         }
 
         if (repeat === 'all') {
-          set({ currentTimeSec: 0, isPlaying: true });
+          set((s) => ({
+            currentTimeSec: 0,
+            isPlaying: true,
+            seekVersion: s.seekVersion + 1,
+          }));
         } else {
           set({ isPlaying: false, currentTimeSec: 0 });
         }
@@ -178,7 +196,7 @@ export const usePlayerStore = create<PlayerStore>()(
       prevTrack: () => {
         const { currentTimeSec, history, currentTrack, queue } = get();
         if (currentTimeSec > 4) {
-          set({ currentTimeSec: 0 });
+          set((s) => ({ currentTimeSec: 0, seekVersion: s.seekVersion + 1 }));
           return;
         }
         if (history.length > 1) {
@@ -193,22 +211,26 @@ export const usePlayerStore = create<PlayerStore>()(
             currentTimeSec: 0,
             durationSec: Math.max(1, Math.round((prev.durationMs || 180000) / 1000)),
             isPlaying: true,
+            isBuffering: true,
           });
         } else {
-          set({ currentTimeSec: 0 });
+          set((s) => ({ currentTimeSec: 0, seekVersion: s.seekVersion + 1 }));
         }
       },
 
       seekTo: (seconds) => {
         const { durationSec } = get();
         const clamped = Math.max(0, Math.min(durationSec, seconds));
-        set({ currentTimeSec: clamped });
+        set((s) => ({ currentTimeSec: clamped, seekVersion: s.seekVersion + 1 }));
       },
 
       setProgress: (currentTimeSec, durationSec) =>
         set((state) => ({
           currentTimeSec,
-          durationSec: durationSec ?? state.durationSec,
+          durationSec:
+            durationSec && Number.isFinite(durationSec) && durationSec > 0
+              ? durationSec
+              : state.durationSec,
         })),
 
       setVolume: (volume) =>
@@ -229,31 +251,26 @@ export const usePlayerStore = create<PlayerStore>()(
         }),
 
       toggleLike: (trackId, trackObj) => {
-        const { likedIds, savedExternalTracks } = get();
+        const { likedIds, savedTracks } = get();
         const exists = likedIds.includes(trackId);
         const nextLiked = exists
           ? likedIds.filter((id) => id !== trackId)
           : [trackId, ...likedIds];
-        const nextSaved =
-          trackObj && trackObj.source !== 'local'
-            ? { ...savedExternalTracks, [trackId]: trackObj }
-            : savedExternalTracks;
-        set({ likedIds: nextLiked, savedExternalTracks: nextSaved });
+        const nextSaved = trackObj
+          ? { ...savedTracks, [trackId]: trackObj }
+          : savedTracks;
+        set({ likedIds: nextLiked, savedTracks: nextSaved });
       },
 
       addToQueue: (track) => {
-        const { queue, currentTrack, savedExternalTracks } = get();
+        const { queue, currentTrack, savedTracks } = get();
         if (currentTrack?.id === track.id || queue.some((t) => t.id === track.id)) {
           get().pushToast(`"${track.title}" is already in your queue`, 'info');
           return;
         }
-        const nextSaved =
-          track.source !== 'local'
-            ? { ...savedExternalTracks, [track.id]: track }
-            : savedExternalTracks;
         set({
           queue: [...queue, track],
-          savedExternalTracks: nextSaved,
+          savedTracks: { ...savedTracks, [track.id]: track },
         });
         get().pushToast(`Added "${track.title}" to Up Next`, 'success');
       },
@@ -282,8 +299,6 @@ export const usePlayerStore = create<PlayerStore>()(
 
       setCrossfadeEnabled: (enabled) => set({ crossfadeEnabled: enabled }),
 
-      setHighContrastLyrics: (enabled) => set({ highContrastLyrics: enabled }),
-
       pushToast: (message, type = 'info') => {
         const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         set((s) => ({ toasts: [...s.toasts.slice(-2), { id, type, message }] }));
@@ -298,19 +313,20 @@ export const usePlayerStore = create<PlayerStore>()(
         set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     }),
     {
-      name: 'aura-music-player-v1',
+      name: 'aura-music-jamendo-v1',
       storage: createJSONStorage(() => safeStorage),
       partialize: (state) => ({
+        currentTrack: state.currentTrack,
+        queue: state.queue.slice(0, 25),
         likedIds: state.likedIds,
-        history: state.history.slice(0, 12),
+        history: state.history.slice(0, 16),
         recentSearches: state.recentSearches,
-        savedExternalTracks: state.savedExternalTracks,
+        savedTracks: state.savedTracks,
         volume: state.volume,
         isMuted: state.isMuted,
         shuffle: state.shuffle,
         repeat: state.repeat,
         crossfadeEnabled: state.crossfadeEnabled,
-        highContrastLyrics: state.highContrastLyrics,
       }),
     }
   )

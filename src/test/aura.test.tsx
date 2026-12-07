@@ -1,8 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SourceBadge } from '../components/SourceBadge';
-import { LOCAL_CATALOG } from '../data/catalog';
 import { MOOD_LIST, WORK_LIST } from '../data/collections';
 import { HomePage } from '../pages/HomePage';
 import { SearchPage } from '../pages/SearchPage';
@@ -17,26 +16,145 @@ import {
 } from '../utils/colorExtractor';
 import { formatDurationMs, getTimeGreeting } from '../utils/format';
 import {
-  deduplicateNearIdenticalTracks,
-  isLowQualityYouTubeUpload,
-  normalizeTrackSignature,
-  rankTracks,
-  searchLocalCatalog,
-} from '../utils/searchEngine';
+  clearJamendoCache,
+  fetchJamendoAlbum,
+  fetchJamendoCollection,
+  searchJamendo,
+} from '../utils/jamendoApi';
 
-describe('AURA Music Catalog & Collections', () => {
-  it('contains at least 40 mock tracks covering all 8 moods and 8 work modes', () => {
-    expect(LOCAL_CATALOG.length).toBeGreaterThanOrEqual(40);
+const SAMPLE_TRACK: Track = {
+  id: 'jamendo:12345',
+  source: 'jamendo',
+  sourceId: '12345',
+  title: 'Nebula Drift',
+  artists: ['Aurora Collective'],
+  artistId: '900',
+  album: 'Midnight Signals',
+  albumId: '777',
+  artworkUrl: 'https://usercontent.jamendo.com?type=album&id=777&width=600',
+  durationMs: 214000,
+  audioUrl: 'https://mp3d.jamendo.com/download/track/12345/mp32/',
+  jamendoUrl: 'https://www.jamendo.com/track/12345',
+  tags: ['ambient', 'chillout'],
+  palette: DEFAULT_AURA_PALETTE,
+  moodTags: ['calm'],
+  workTags: ['coding'],
+};
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  clearJamendoCache();
+});
+
+describe('Jamendo Mood & Work-Mode Definitions', () => {
+  it('defines all 8 moods and 8 work modes with Jamendo tag queries', () => {
+    expect(MOOD_LIST).toHaveLength(8);
+    expect(WORK_LIST).toHaveLength(8);
 
     for (const mood of MOOD_LIST) {
-      const count = LOCAL_CATALOG.filter((t) => t.moodTags.includes(mood.id as never)).length;
-      expect(count).toBeGreaterThan(0);
+      expect(mood.jamendoTags.length).toBeGreaterThan(0);
     }
-
     for (const work of WORK_LIST) {
-      const count = LOCAL_CATALOG.filter((t) => t.workTags.includes(work.id as never)).length;
-      expect(count).toBeGreaterThan(0);
+      expect(work.jamendoTags.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('Jamendo API v3.0 Client', () => {
+  it('gracefully reports missingClientId when VITE_JAMENDO_CLIENT_ID is unset', async () => {
+    vi.stubEnv('VITE_JAMENDO_CLIENT_ID', '');
+    const res = await searchJamendo('ambient');
+    expect(res.missingClientId).toBe(true);
+    expect(res.tracks).toEqual([]);
+  });
+
+  it('parses Jamendo search results, caches responses, and loads album tracks', async () => {
+    vi.stubEnv('VITE_JAMENDO_CLIENT_ID', 'test_client_id');
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/albums/tracks/')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              headers: { status: 'success', code: 0 },
+              results: [
+                {
+                  id: '777',
+                  name: 'Midnight Signals',
+                  releasedate: '2025-02-14',
+                  artist_id: '900',
+                  artist_name: 'Aurora Collective',
+                  image: 'https://usercontent.jamendo.com/777.jpg',
+                  tracks: [
+                    {
+                      id: '12345',
+                      name: 'Nebula Drift',
+                      duration: 214,
+                      artist_id: '900',
+                      artist_name: 'Aurora Collective',
+                      audio: 'https://mp3d.jamendo.com/track/12345.mp3',
+                    },
+                  ],
+                },
+              ],
+            }),
+        });
+      }
+
+      if (url.includes('/tracks/')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              headers: { status: 'success', code: 0 },
+              results: [
+                {
+                  id: '12345',
+                  name: 'Nebula Drift',
+                  duration: 214,
+                  artist_id: '900',
+                  artist_name: 'Aurora Collective',
+                  album_id: '777',
+                  album_name: 'Midnight Signals',
+                  album_image: 'https://usercontent.jamendo.com/777.jpg',
+                  audio: 'https://mp3d.jamendo.com/track/12345.mp3',
+                  musicinfo: { tags: { genres: ['ambient'], vartags: ['chillout'] } },
+                },
+              ],
+            }),
+        });
+      }
+
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ headers: { status: 'success', code: 0 }, results: [] }),
+      });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const searchRes = await searchJamendo('nebula', 'all', 0, 16);
+    expect(searchRes.tracks).toHaveLength(1);
+    expect(searchRes.tracks[0].source).toBe('jamendo');
+    expect(searchRes.tracks[0].audioUrl).toContain('mp3d.jamendo.com');
+
+    // Second identical search hits TTL cache
+    const callCountBefore = fetchMock.mock.calls.length;
+    await searchJamendo('nebula', 'all', 0, 16);
+    expect(fetchMock.mock.calls.length).toBe(callCountBefore);
+
+    const colRes = await fetchJamendoCollection('mood', 'calm');
+    expect(colRes.tracks[0].moodTags).toContain('calm');
+
+    const albumRes = await fetchJamendoAlbum('777');
+    expect(albumRes.album?.title).toBe('Midnight Signals');
+    expect(albumRes.tracks).toHaveLength(1);
+    expect(albumRes.tracks[0].albumId).toBe('777');
   });
 });
 
@@ -49,66 +167,6 @@ describe('Color Extraction & Accessibility', () => {
   });
 });
 
-describe('Search Ranking & Quality Filtering', () => {
-  it('filters out obvious YouTube karaoke/cover/reaction noise unless explicitly searched', () => {
-    expect(isLowQualityYouTubeUpload('Track Name (Karaoke Version)', 'Random', 'track name')).toBe(true);
-    expect(isLowQualityYouTubeUpload('Track Name - Official Audio', 'ArtistVEVO', 'track name')).toBe(false);
-    expect(isLowQualityYouTubeUpload('Track Name (Acoustic Cover)', 'Singer', 'track name cover')).toBe(false);
-  });
-
-  it('ranks exact title matches above partial matches', () => {
-    const ranked = rankTracks(LOCAL_CATALOG, 'Velvet Horizon');
-    expect(ranked[0].title).toBe('Velvet Horizon');
-    expect(searchLocalCatalog('coding').length).toBeGreaterThan(0);
-  });
-
-  it('deduplicates near-identical Spotify and YouTube results and keeps official releases first', () => {
-    const baseTrack: Omit<Track, 'id' | 'source' | 'sourceId' | 'title' | 'artists'> = {
-      artworkUrl: '',
-      durationMs: 200000,
-      palette: DEFAULT_AURA_PALETTE,
-      moodTags: [],
-      workTags: [],
-    };
-    const ytUnofficial: Track = {
-      ...baseTrack,
-      id: 'youtube:abc123',
-      source: 'youtube',
-      sourceId: 'abc123',
-      title: 'The Weeknd - Blinding Lights (Official Audio)',
-      artists: ['TheWeekndVEVO'],
-      isOfficialRelease: true,
-    };
-    const spOfficial: Track = {
-      ...baseTrack,
-      id: 'spotify:0VjIjW4GlUZAMYd2vXMi3b',
-      source: 'spotify',
-      sourceId: '0VjIjW4GlUZAMYd2vXMi3b',
-      title: 'Blinding Lights',
-      artists: ['The Weeknd'],
-      popularity: 95,
-      isOfficialRelease: true,
-    };
-    const ytChannelNormalized: Track = {
-      ...baseTrack,
-      id: 'youtube:xyz789',
-      source: 'youtube',
-      sourceId: 'xyz789',
-      title: 'The Weeknd - Blinding Lights [Official Music Video]',
-      artists: ['The Weeknd - Topic'],
-      isOfficialRelease: true,
-    };
-
-    expect(normalizeTrackSignature(spOfficial)).toBe('theweeknd::blindinglights');
-    expect(normalizeTrackSignature(ytChannelNormalized)).toBe('theweeknd::blindinglights');
-
-    const ranked = rankTracks([ytUnofficial, ytChannelNormalized, spOfficial], 'Blinding Lights');
-    const deduped = deduplicateNearIdenticalTracks(ranked);
-    expect(deduped.some((t) => t.id === spOfficial.id)).toBe(true);
-    expect(deduped.filter((t) => normalizeTrackSignature(t) === 'theweeknd::blindinglights')).toHaveLength(1);
-  });
-});
-
 describe('Player Store & Format Utilities', () => {
   it('formats durations and time-of-day greetings cleanly', () => {
     expect(formatDurationMs(214000)).toBe('3:34');
@@ -118,19 +176,18 @@ describe('Player Store & Format Utilities', () => {
 
   it('supports play, like, and queue actions in Zustand store', () => {
     const store = usePlayerStore.getState();
-    const target = LOCAL_CATALOG[2];
-    store.playTrack(target, LOCAL_CATALOG);
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(target.id);
+    store.playTrack(SAMPLE_TRACK, [SAMPLE_TRACK]);
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(SAMPLE_TRACK.id);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
-    const beforeLiked = usePlayerStore.getState().likedIds.includes(target.id);
-    store.toggleLike(target.id, target);
-    expect(usePlayerStore.getState().likedIds.includes(target.id)).toBe(!beforeLiked);
+    const beforeLiked = usePlayerStore.getState().likedIds.includes(SAMPLE_TRACK.id);
+    store.toggleLike(SAMPLE_TRACK.id, SAMPLE_TRACK);
+    expect(usePlayerStore.getState().likedIds.includes(SAMPLE_TRACK.id)).toBe(!beforeLiked);
   });
 });
 
-describe('HomePage Rendering', () => {
-  it('renders Moods, Work modes, Recently played, and Premium picks sections', () => {
+describe('UI Rendering & Jamendo Attribution', () => {
+  it('renders Moods, Work modes, Recently played, and Premium picks on HomePage', () => {
     render(
       <MemoryRouter>
         <HomePage />
@@ -141,22 +198,22 @@ describe('HomePage Rendering', () => {
     expect(screen.getByText('Work modes')).toBeInTheDocument();
     expect(screen.getByText('Recently played')).toBeInTheDocument();
     expect(screen.getByText('Premium picks')).toBeInTheDocument();
+    expect(screen.getByText('Powered by Jamendo')).toBeInTheDocument();
   });
 
-  it('renders SearchPage with All, Spotify, and YouTube source filters and clear SourceBadge labels', async () => {
+  it('renders SearchPage with Jamendo filter tabs and SourceBadge', () => {
     render(
       <MemoryRouter>
         <SearchPage />
-        <SourceBadge source="spotify" />
-        <SourceBadge source="youtube" />
+        <SourceBadge />
       </MemoryRouter>
     );
 
     expect(screen.getByRole('tab', { name: 'All' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Spotify' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'YouTube' })).toBeInTheDocument();
-    expect(screen.getAllByText('Spotify').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('YouTube').length).toBeGreaterThan(0);
-    expect(await screen.findByText('Velvet Horizon')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Tracks' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Albums' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Artists' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Playlists' })).toBeInTheDocument();
+    expect(screen.getAllByText('Jamendo').length).toBeGreaterThanOrEqual(2);
   });
 });

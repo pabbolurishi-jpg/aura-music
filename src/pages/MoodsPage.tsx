@@ -16,7 +16,7 @@ export function MoodsPage() {
             className="font-display text-3xl font-bold text-white sm:text-4xl"
           />
           <p className="mt-2 max-w-2xl text-sm text-white/60">
-            Select a mood to launch a curated collection. When live Spotify or YouTube keys are configured, each collection dynamically mixes fresh official tracks.
+            Select a mood to stream dynamically curated open-license tracks directly from Jamendo’s catalog.
           </p>
         </div>
       </AnimatedContent>

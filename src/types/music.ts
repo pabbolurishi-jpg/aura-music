@@ -18,7 +18,7 @@ export type WorkTag =
   | 'sleep'
   | 'cleaning';
 
-export type TrackSource = 'local' | 'spotify' | 'youtube';
+export type TrackSource = 'jamendo';
 
 export interface ColorPalette {
   dominant: string;
@@ -29,43 +29,62 @@ export interface ColorPalette {
   textMuted: string;
 }
 
-export interface SynthProfile {
-  bpm: number;
-  rootHz: number;
-  scale: 'major' | 'minor' | 'dorian' | 'pentatonic' | 'ambient';
-  waveform: 'sine' | 'triangle' | 'sawtooth';
-  intensity: number; // 0.1 to 1.0
-  padBrightness: number; // 0.1 to 1.0
-}
-
 export interface Track {
   id: string;
   source: TrackSource;
   sourceId: string;
   title: string;
   artists: string[];
+  artistId?: string;
   album?: string;
+  albumId?: string;
   artworkUrl: string;
   durationMs: number;
-  previewUrl?: string;
-  spotifyUrl?: string;
-  youtubeUrl?: string;
-  popularity?: number;
-  viewCount?: number;
-  isOfficialRelease?: boolean;
+  audioUrl: string;
+  jamendoUrl?: string;
+  licenseUrl?: string;
   releaseDate?: string;
+  tags?: string[];
   palette: ColorPalette;
   moodTags: MoodTag[];
   workTags: WorkTag[];
-  lyrics?: string[];
-  synthProfile?: SynthProfile;
-  isPremiumPick?: boolean;
+  popularity?: number;
+}
+
+export interface JamendoAlbum {
+  id: string;
+  title: string;
+  artistName: string;
+  artistId?: string;
+  artworkUrl: string;
+  releaseDate?: string;
+  shareUrl?: string;
+  tracks?: Track[];
+}
+
+export interface JamendoArtist {
+  id: string;
+  name: string;
+  imageUrl: string;
+  joinDate?: string;
+  shareUrl?: string;
+}
+
+export interface JamendoPlaylist {
+  id: string;
+  name: string;
+  userName?: string;
+  creationDate?: string;
+  shareUrl?: string;
+  artworkUrl?: string;
+  tracks?: Track[];
 }
 
 export interface DiscoveryEntity {
   id: string;
-  kind: 'album' | 'artist' | 'playlist' | 'channel';
-  source: 'spotify' | 'youtube';
+  entityId: string;
+  kind: 'album' | 'artist' | 'playlist';
+  source: 'jamendo';
   title: string;
   subtitle: string;
   artworkUrl: string;
@@ -82,6 +101,7 @@ export interface CollectionMeta {
   accentFrom: string;
   accentTo: string;
   artworkUrl: string;
+  jamendoTags: string[];
   searchQueries: string[];
   tempoLabel: string;
 }
@@ -95,19 +115,12 @@ export interface Playlist {
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';
-export type SourceFilter = 'all' | 'spotify' | 'youtube';
+export type SourceFilter = 'all' | 'tracks' | 'albums' | 'artists' | 'playlists';
 
 export interface ToastMessage {
   id: string;
   type: 'info' | 'error' | 'success';
   message: string;
-}
-
-export interface ApiStatus {
-  spotifyConfigured: boolean;
-  youtubeConfigured: boolean;
-  mode: 'live' | 'demo' | 'hybrid';
-  rateLimited?: boolean;
 }
 
 export interface PlayerState {
@@ -116,7 +129,9 @@ export interface PlayerState {
   history: Track[];
   likedIds: string[];
   recentSearches: string[];
+  savedTracks: Record<string, Track>;
   isPlaying: boolean;
+  isBuffering: boolean;
   currentTimeSec: number;
   durationSec: number;
   volume: number;
@@ -126,6 +141,5 @@ export interface PlayerState {
   isQueueOpen: boolean;
   sourceFilter: SourceFilter;
   crossfadeEnabled: boolean;
-  highContrastLyrics: boolean;
   toasts: ToastMessage[];
 }

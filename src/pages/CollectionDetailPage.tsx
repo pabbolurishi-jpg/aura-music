@@ -1,6 +1,7 @@
-import { ArrowLeft, ExternalLink, Play, Shuffle } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Play, Shuffle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { JamendoSetupBanner } from '../components/JamendoSetupBanner';
 import { TrackRowSkeleton } from '../components/Skeletons';
 import { SourceBadge } from '../components/SourceBadge';
 import { TrackRow } from '../components/TrackRow';
@@ -9,8 +10,8 @@ import { AnimatedList } from '../components/reactbits/AnimatedList';
 import { BlurText } from '../components/reactbits/BlurText';
 import { MOOD_COLLECTIONS, WORK_COLLECTIONS } from '../data/collections';
 import { usePlayerStore } from '../store/usePlayerStore';
-import type { ApiStatus, DiscoveryEntity, MoodTag, Track, WorkTag } from '../types/music';
-import { fetchCollectionTracks } from '../utils/searchEngine';
+import type { MoodTag, Track, WorkTag } from '../types/music';
+import { fetchJamendoCollection } from '../utils/jamendoApi';
 
 interface CollectionDetailPageProps {
   kind: 'mood' | 'work';
@@ -23,14 +24,12 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
   const shuffle = usePlayerStore((s) => s.shuffle);
 
   const [tracks, setTracks] = useState<Track[]>([]);
-  const [entities, setEntities] = useState<DiscoveryEntity[]>([]);
-  const [isDynamicApi, setIsDynamicApi] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [apiStatus, setApiStatus] = useState<ApiStatus>({
-    spotifyConfigured: false,
-    youtubeConfigured: false,
-    mode: 'demo',
-  });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [missingClientId, setMissingClientId] = useState(false);
+  const [error, setError] = useState<string | undefined>();
 
   const meta =
     kind === 'mood'
@@ -41,12 +40,15 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
     if (!meta) return;
     let cancelled = false;
     setLoading(true);
-    fetchCollectionTracks(kind, meta.id).then((res) => {
+    setOffset(0);
+    setError(undefined);
+
+    fetchJamendoCollection(kind, meta.id, 0, 20).then((res) => {
       if (!cancelled) {
         setTracks(res.tracks);
-        setEntities(res.entities);
-        setIsDynamicApi(res.isDynamicApi);
-        setApiStatus(res.apiStatus);
+        setHasMore(res.hasMore);
+        setMissingClientId(Boolean(res.missingClientId));
+        setError(res.error);
         setLoading(false);
       }
     });
@@ -54,6 +56,20 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
       cancelled = true;
     };
   }, [kind, meta]);
+
+  const handleLoadMore = async () => {
+    if (!meta || loadingMore) return;
+    setLoadingMore(true);
+    const nextOffset = offset + 20;
+    const res = await fetchJamendoCollection(kind, meta.id, nextOffset, 20);
+    setTracks((prev) => {
+      const seen = new Set(prev.map((t) => t.id));
+      return [...prev, ...res.tracks.filter((t) => !seen.has(t.id))];
+    });
+    setHasMore(res.hasMore);
+    setOffset(nextOffset);
+    setLoadingMore(false);
+  };
 
   if (!meta) {
     return (
@@ -116,6 +132,7 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
                 <span className="rounded-full border border-purple-400/25 bg-purple-500/15 px-3 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-purple-200">
                   {meta.kind === 'mood' ? 'Mood Collection' : 'Work Mode'}
                 </span>
+                <SourceBadge />
                 <span className="text-xs text-white/60">{meta.tempoLabel}</span>
               </div>
 
@@ -150,10 +167,7 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
                 </button>
 
                 <span className="text-xs text-white/50">
-                  {tracks.length} tracks ·{' '}
-                  {isDynamicApi && apiStatus.mode !== 'demo'
-                    ? 'Dynamic Spotify & YouTube mix'
-                    : 'Offline demo collection'}
+                  {tracks.length} tracks · Powered by Jamendo
                 </span>
               </div>
             </div>
@@ -161,43 +175,13 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
         </header>
       </AnimatedContent>
 
-      {/* Related Playlists & Albums when APIs return them */}
-      {!loading && entities.length > 0 && (
-        <section aria-label="Curated playlists and albums" className="space-y-3">
-          <h2 className="text-xs font-semibold uppercase tracking-widest text-white/55">
-            Dynamic Playlists &amp; Releases
-          </h2>
-          <div className="no-scrollbar -mx-1 flex gap-3.5 overflow-x-auto px-1 pb-2">
-            {entities.slice(0, 8).map((entity) => (
-              <a
-                key={entity.id}
-                href={entity.externalUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="aura-glass-soft group flex w-[185px] shrink-0 flex-col rounded-[18px] p-3 transition hover:-translate-y-0.5 hover:border-purple-400/30"
-              >
-                <div className="relative mb-2 aspect-square w-full overflow-hidden rounded-[12px] bg-[#0A0612]">
-                  {entity.artworkUrl && (
-                    <img
-                      src={entity.artworkUrl}
-                      alt={entity.title}
-                      loading="lazy"
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                    />
-                  )}
-                  <div className="absolute left-2 top-2">
-                    <SourceBadge source={entity.source} compact />
-                  </div>
-                  <span className="absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition group-hover:opacity-100">
-                    <ExternalLink className="h-3 w-3" />
-                  </span>
-                </div>
-                <p className="truncate text-xs font-semibold text-white">{entity.title}</p>
-                <p className="mt-0.5 truncate text-[11px] text-white/50">{entity.subtitle}</p>
-              </a>
-            ))}
-          </div>
-        </section>
+      {missingClientId && <JamendoSetupBanner />}
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
       )}
 
       {/* Tracklist with React Bits AnimatedList */}
@@ -205,17 +189,33 @@ export function CollectionDetailPage({ kind }: CollectionDetailPageProps) {
         {loading ? (
           <TrackRowSkeleton count={6} />
         ) : tracks.length === 0 ? (
-          <div className="aura-glass-soft rounded-[22px] p-10 text-center text-sm text-white/60">
-            No tracks found in this collection right now.
-          </div>
+          !missingClientId && (
+            <div className="aura-glass-soft rounded-[22px] p-10 text-center text-sm text-white/60">
+              No tracks returned for this collection right now.
+            </div>
+          )
         ) : (
-          <AnimatedList
-            items={tracks}
-            keyExtractor={(t) => t.id}
-            renderItem={(track, idx) => (
-              <TrackRow track={track} index={idx} queueContext={tracks} />
+          <>
+            <AnimatedList
+              items={tracks}
+              keyExtractor={(t) => t.id}
+              renderItem={(track, idx) => (
+                <TrackRow track={track} index={idx} queueContext={tracks} />
+              )}
+            />
+            {hasMore && (
+              <div className="pt-5 text-center">
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={handleLoadMore}
+                  className="rounded-full border border-white/15 bg-white/[0.05] px-6 py-2.5 text-xs font-semibold text-white/85 transition hover:bg-white/10 disabled:opacity-50"
+                >
+                  {loadingMore ? 'Loading more…' : 'Load more tracks'}
+                </button>
+              </div>
             )}
-          />
+          </>
         )}
       </section>
     </div>

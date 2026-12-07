@@ -1,6 +1,7 @@
 import {
   Heart,
   ListMusic,
+  Loader2,
   Maximize2,
   Pause,
   Play,
@@ -12,7 +13,6 @@ import { usePlayerStore } from '../store/usePlayerStore';
 import { formatArtists } from '../utils/format';
 import { AudioVisualizer } from './AudioVisualizer';
 import { ProgressBar } from './ProgressBar';
-import { SourceBadge } from './SourceBadge';
 import { VolumeControl } from './VolumeControl';
 
 export function MiniPlayer() {
@@ -21,6 +21,7 @@ export function MiniPlayer() {
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const isBuffering = usePlayerStore((s) => s.isBuffering);
   const currentTimeSec = usePlayerStore((s) => s.currentTimeSec);
   const durationSec = usePlayerStore((s) => s.durationSec);
   const volume = usePlayerStore((s) => s.volume);
@@ -37,7 +38,6 @@ export function MiniPlayer() {
   const toggleLike = usePlayerStore((s) => s.toggleLike);
   const setQueueOpen = usePlayerStore((s) => s.setQueueOpen);
 
-  // Hide mini-player when already on full-screen Now Playing view
   if (!currentTrack || location.pathname === '/now-playing') {
     return null;
   }
@@ -85,14 +85,9 @@ export function MiniPlayer() {
               className="min-w-0 flex-1 cursor-pointer"
               onClick={() => navigate('/now-playing')}
             >
-              <div className="flex items-center gap-2">
-                <p className="truncate text-sm font-semibold text-white">
-                  {currentTrack.title}
-                </p>
-                {currentTrack.source !== 'local' && (
-                  <SourceBadge source={currentTrack.source} compact />
-                )}
-              </div>
+              <p className="truncate text-sm font-semibold text-white">
+                {currentTrack.title}
+              </p>
               <p className="truncate text-xs text-white/60">
                 {formatArtists(currentTrack.artists)}
               </p>
@@ -128,7 +123,9 @@ export function MiniPlayer() {
                 aria-label={isPlaying ? 'Pause' : 'Play'}
                 className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#08030F] shadow-[0_6px_22px_rgba(168,85,247,0.45)] transition hover:scale-105"
               >
-                {isPlaying ? (
+                {isBuffering && isPlaying ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : isPlaying ? (
                   <Pause className="h-4 w-4 fill-current" />
                 ) : (
                   <Play className="ml-0.5 h-4 w-4 fill-current" />
@@ -157,7 +154,7 @@ export function MiniPlayer() {
 
           {/* Right: Visualizer, Volume, Queue, Expand */}
           <div className="hidden flex-1 items-center justify-end gap-3 md:flex">
-            <AudioVisualizer isPlaying={isPlaying} className="h-5" />
+            <AudioVisualizer isPlaying={isPlaying && !isBuffering} className="h-5" />
             <VolumeControl
               volume={volume}
               isMuted={isMuted}

@@ -3,21 +3,16 @@ import { TrackRow } from '../components/TrackRow';
 import { AnimatedContent } from '../components/reactbits/AnimatedContent';
 import { AnimatedList } from '../components/reactbits/AnimatedList';
 import { BlurText } from '../components/reactbits/BlurText';
-import { LOCAL_CATALOG } from '../data/catalog';
 import { usePlayerStore } from '../store/usePlayerStore';
 import type { Track } from '../types/music';
 
 export function LikedPage() {
   const likedIds = usePlayerStore((s) => s.likedIds);
-  const savedExternalTracks = usePlayerStore((s) => s.savedExternalTracks);
+  const savedTracks = usePlayerStore((s) => s.savedTracks);
   const playTrack = usePlayerStore((s) => s.playTrack);
 
-  const map = new Map<string, Track>();
-  for (const t of LOCAL_CATALOG) map.set(t.id, t);
-  for (const [id, t] of Object.entries(savedExternalTracks)) map.set(id, t);
-
   const likedTracks = likedIds
-    .map((id) => map.get(id))
+    .map((id) => savedTracks[id])
     .filter((t): t is Track => Boolean(t));
 
   return (
